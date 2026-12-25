@@ -316,7 +316,8 @@ class LiveAgent:
 
     # ---------------------------------------------------------------- lifecycle
     async def start(self) -> None:
-        await self.backend.connect(LIVE_PROMPT, TOOLS)
+        note = getattr(self.backend, "prompt_note", "")
+        await self.backend.connect(LIVE_PROMPT + (note if isinstance(note, str) else ""), TOOLS)
         self.metrics.started_t = self.s.clock.now()
         self.loops = [
             asyncio.create_task(self._events()),
@@ -422,6 +423,16 @@ class LiveAgent:
                 last_sent = time.monotonic()
                 prev = img
 
+    async def _send_current_frame(self) -> None:
+        """The screen as it is now, changed or not: a backend that keeps
+        images only while the user speaks has not seen it yet. A held or
+        stale frame is never sent (frame_held)."""
+        f = self.s.ring.newest()
+        if f is None or getattr(self.s, "frames_held", None) is not None or self.frame_held(f):
+            return
+        if await self.backend.send_frame(f):
+            self.metrics.frames_sent += 1
+
     def _crop(self, f: Frame, img: Image.Image, box) -> tuple[Frame, str]:
         x0, y0, x1, y1 = box
         pad = 24
@@ -509,6 +520,8 @@ class LiveAgent:
                 if self.duplex:
                     self.heard_stop = False
                     await self._barge_in()
+                if getattr(self.backend, "frame_on_speech", False) is True:
+                    await self._send_current_frame()
             await s.emit("live.activity", who="user", active=ev.active)
         elif ev.kind == "interrupted":
             # Discard the partial reply before either turn_complete or the next reply arrives.

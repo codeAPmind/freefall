@@ -217,11 +217,91 @@ def test_openai_dispatches_only_completed_function_calls():
     asyncio.run(run())
 
 
-def test_qwen_dispatches_on_arguments_done():
-    b = QwenOmniBackend(api_key="k")
-    call = dict(type="response.function_call_arguments.done", call_id="c1", name="say", arguments='{"text":"hi"}')
-    b._ws = Mock(recv=AsyncMock(side_effect=[json.dumps(call)]))
-    assert asyncio.run(anext(b.events())) == LiveEvent("tool_call", call_id="c1", name="say", args={"text": "hi"})
+def test_qwen_reads_the_events_the_live_api_sends():
+    # Shapes recorded from qwen3.8-omni-flash-realtime on 2026-12-25.
+    call = dict(type="function_call", status="completed", call_id="c1", name="say", arguments='{"text":"hi"}')
+    usage = dict(
+        input_tokens=2555,
+        output_tokens=13,
+        input_tokens_details=dict(text_tokens=1240, audio_tokens=35, video_tokens=1280),
+        output_tokens_details=dict(text_tokens=13),
+    )
+    messages = [
+        dict(type="response.text.delta", delta="ok"),
+        dict(type="response.audio_transcript.delta", delta="spoken"),
+        dict(type="response.audio.delta", delta="AAA="),
+        dict(type="response.function_call_arguments.done", call_id="c1", name="say", arguments='{"text":"hi"}'),
+        dict(type="response.output_item.done", item=call),
+        dict(type="response.output_item.done", item=dict(call, call_id="c2", status="incomplete")),
+        dict(type="response.done", response=dict(status="completed", usage=usage)),
+    ]
+
+    async def run():
+        b = QwenOmniBackend(api_key="k")
+        b._ws = Mock(recv=AsyncMock(side_effect=map(json.dumps, messages)))
+        events = b.events()
+        return [await anext(events) for _ in range(6)]
+
+    text, spoken, audio, tool, used, done = asyncio.run(run())
+    assert (text.kind, text.text, spoken.text) == ("transcript_out", "ok", "spoken")
+    assert audio == LiveEvent("audio_out", audio=b"\0\0")
+    assert tool == LiveEvent("tool_call", call_id="c1", name="say", args={"text": "hi"})  # once, never the cut-off one
+    assert (used.usage.in_text, used.usage.in_audio, used.usage.in_image, used.usage.out_text) == (1240, 35, 1280, 13)
+    assert done.kind == "turn_complete"
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_qwen_gets_the_current_screen_when_the_user_starts_talking(held):
+    """The server drops images sent in silence, and a still screen sends no
+    new frame: the agent sends the screen as speech starts, unless it is held."""
+    from freefall.live.agent import LiveAgent
+
+    async def run():
+        b = QwenOmniBackend(api_key="k")
+        b._ws = Mock(send=AsyncMock(), recv=AsyncMock(side_effect=[json.dumps(dict(type=t)) for t in SPEECH]))
+        frame = Frame(jpeg(), 1280, 831, t=1.0, seq=1)
+        assert not await b.send_frame(frame)  # silence: nothing goes out
+        s = Mock(emit=AsyncMock(), frames_held=("x", 1.0) if held else None)
+        s.ring.newest.return_value = frame
+        s.frame_hold.return_value = "held" if held else None
+        s.clock.now.return_value = 1.0
+        agent = LiveAgent(s, b, None, None)
+        events = b.events()
+        await agent._on_event(await anext(events))
+        sent = [json.loads(c.args[0])["type"] for c in b._ws.send.await_args_list]
+        await agent._on_event(await anext(events))
+        assert not await b.send_frame(frame)  # speech ended
+        return sent
+
+    SPEECH = ("input_audio_buffer.speech_started", "input_audio_buffer.speech_stopped")
+    assert asyncio.run(run()) == ([] if held else ["input_image_buffer.append"])
+
+
+def test_qwen_is_told_it_has_not_seen_what_an_action_did():
+    async def run():
+        b = QwenOmniBackend(api_key="k")
+        b._ws = Mock(send=AsyncMock())
+        await b.send_tool_result("c1", "act", {"ok": True, "done": ["click 1 2 (ok)"]})
+        await b.send_tool_result("c2", "act", {"ok": False, "error": "denied"})
+        sent = [json.loads(c.args[0]) for c in b._ws.send.await_args_list]
+        return [json.loads(m["item"]["output"]) for m in sent if m["type"] == "conversation.item.create"]
+
+    ok, failed = asyncio.run(run())
+    assert ok["ok"] and "call check" in ok["note"]
+    assert failed == {"ok": False, "error": "denied"}
+
+
+def test_qwen_images_fit_the_server_limit():
+    import os
+
+    from freefall.live.qwen import MAX_IMAGE_BYTES, fit_jpeg
+
+    buf = BytesIO()
+    noise = Image.frombytes("RGB", (640, 400), os.urandom(640 * 400 * 3))
+    noise.save(buf, "JPEG", quality=95)
+    assert len(buf.getvalue()) > MAX_IMAGE_BYTES
+    assert len(fit_jpeg(buf.getvalue())) <= MAX_IMAGE_BYTES
+    assert fit_jpeg(jpeg()) == jpeg()
 
 
 @pytest.mark.parametrize(("limit", "expected"), [(1, "FFFFF"), (2, "FCFFC"), (3, "FCCFC")])
@@ -1407,3 +1487,28 @@ def test_live_start_error_hides_proxy_passwords_with_slash_or_at(monkeypatch, ca
     for text in (shown, log):
         assert "InvalidProxy" in text and "127.0.0.1:9" in text
         assert "Pr0xy" not in text and "S3cret" not in text, text
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ("click 500 250", (640, 180)),
+        ("click [500, 250]", (640, 180)),
+        ("click (500, 250)", (640, 180)),
+        ("\n\nclick500 250", (640, 180)),
+        ('say "not found"', None),
+        ("click [500]", None),
+        ("click [5000, 250]", None),
+    ],
+)
+def test_grounder_reads_a_bracketed_point(reply, expected):
+    from freefall.config import Config
+    from freefall.live import ProviderGrounder
+
+    g = ProviderGrounder("openai-compatible:qwen3.8-flash", Config())
+
+    async def stream(*args, **kw):
+        yield reply
+
+    g.provider.stream = stream
+    assert asyncio.run(g.locate("Details", Frame(b"", 1280, 720, t=0.0))) == expected

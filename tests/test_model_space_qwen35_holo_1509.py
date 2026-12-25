@@ -24,7 +24,15 @@ def click_for(spec: str, line: str = "click 500 500") -> tuple[str, dict]:
 
 @pytest.mark.parametrize(
     "spec",
-    ["ollama:qwen3.5:4b", "ollama:qwen3.5:9b-q4_K_M", "lmstudio:Qwen/Qwen3.5-9B", "vllm:qwen3.5"],
+    [
+        "ollama:qwen3.5:4b",
+        "ollama:qwen3.5:9b-q4_K_M",
+        "lmstudio:Qwen/Qwen3.5-9B",
+        "vllm:qwen3.5",
+        # Measured on DashScope: read as pixels, clicks landed up to 268 px off.
+        "openai-compatible:qwen3.7-plus",
+        "openai-compatible:qwen3.8-flash",
+    ],
 )
 def test_qwen35_points_on_the_grid_and_lands_in_frame_pixels(spec):
     space, args = click_for(spec)

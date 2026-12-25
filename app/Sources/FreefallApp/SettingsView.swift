@@ -185,6 +185,16 @@ struct SettingsView: View {
                 }
             }
             ModelPicksNote(provider: state.provider, model: state.model)
+            Picker("Live model", selection: Binding(get: { state.liveProvider }, set: { spec in
+                if state.live { state.endLive(notify: true) }  // the next Live start asks about the new company
+                state.liveProvider = spec
+                state.brainSettingsChanged()
+            })) {
+                ForEach(LiveProviders.choices, id: \.spec) { Text($0.name).tag($0.spec) }
+                if !LiveProviders.choices.contains(where: { $0.spec == state.liveProvider }) {
+                    Text(state.liveProvider).tag(state.liveProvider)
+                }
+            }
             ChatGPTPlanRow(state: state)
         }
     }

@@ -712,9 +712,9 @@ def coordinate_space(provider, override: str | None = None) -> str:
 def model_space(model: str) -> str:
     """Convention by model id, for adapters that serve many vendors' models."""
     model = model.lower()
-    # Qwen3-VL, Qwen3.5 and Holo3 (H Company's Qwen3.5 fine-tune, e.g.
+    # Qwen3-VL, Qwen3.5 to 3.8 and Holo3 (H Company's Qwen3.5 fine-tune, e.g.
     # holo-3.1) point on a 0-1000 grid. Qwen2.5-VL uses pixels.
     name = model.rsplit("/", 1)[-1]
-    if re.match(r"(?:qwen3-vl|qwen3\.5|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
+    if re.match(r"(?:qwen3-vl|qwen3\.[5-8]|holo-?3(?:\.\d+)?)(?:$|[:-])", name):
         return NORM1000
     return NORM1000 if "gemini" in model else PIXELS

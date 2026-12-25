@@ -194,6 +194,9 @@ def match_ax(target: str, candidates: list[dict], threshold: float = 0.5) -> tup
     return group[i], best
 
 
+LOOSE_CLICK = re.compile(r"^\s*click\s*[\[(]?\s*(\d+)\s*[,\s]\s*(\d+)\s*[\])]?\s*$", re.I)
+
+
 class ProviderGrounder:
     """Ask a vision model for one `click X Y` line on the newest frame.
 
@@ -238,6 +241,9 @@ class ProviderGrounder:
         self.input_tokens += getattr(t, "input_tokens", 0) or 0
         self.output_tokens += getattr(t, "output_tokens", 0) or 0
         for line in text.splitlines():
+            # Some models (Qwen) answer `click [786, 283]` or `click786 283`:
+            # the point is right, only the spelling is not a command line.
+            line = LOOSE_CLICK.sub(r"click \1 \2", line)
             if grid:
                 p = parse_line(line, width=GRID + 1, height=GRID + 1)
                 p = grid_to_frame(p, frame.width, frame.height) if isinstance(p, Command) else p

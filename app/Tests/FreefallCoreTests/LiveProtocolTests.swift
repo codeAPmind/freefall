@@ -33,9 +33,17 @@ import Testing
         #expect(try !env.encoded().contains("\"title\""))  // nil fields are omitted
     }
 
-    @Test func appNeverStartsTheQwenStubOrTheFake() {
-        #expect(LiveProviders.forApp("qwen:qwen3.8-omni-flash-realtime") == LiveProviders.appDefault)
-        #expect(LiveProviders.forApp("dashscope:x") == LiveProviders.appDefault)
+    @Test func appOffersQwenLiveWithItsOwnKeyAndCompany() {
+        let qwen = "qwen:qwen3.8-omni-flash-realtime"
+        #expect(LiveProviders.forApp(qwen) == qwen)
+        #expect(LiveProviders.choices.allSatisfy { LiveProviders.forApp($0.spec) == $0.spec })
+        #expect(BrainLaunch.brainKeyAccounts(provider: "DeepSeek", liveProvider: qwen)
+            == ["DEEPSEEK_API_KEY", "DASHSCOPE_API_KEY", "OPENAI_API_KEY"])
+        #expect(!BrainLaunch.brainKeyAccounts(provider: "DeepSeek", liveProvider: LiveProviders.appDefault).contains("DASHSCOPE_API_KEY"))
+        #expect(Disclosure.recipients(provider: "DeepSeek", liveProvider: qwen, openAIKey: false) == ["DeepSeek", "Alibaba Cloud"])
+    }
+
+    @Test func appNeverStartsTheFake() {
         #expect(LiveProviders.forApp("fake:fixture") == LiveProviders.appDefault)
         #expect(LiveProviders.forApp(nil) == LiveProviders.appDefault)
         #expect(LiveProviders.forApp("openai-realtime:gpt-realtime-2.1") == "openai-realtime:gpt-realtime-2.1")

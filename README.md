@@ -243,7 +243,21 @@ Live mode keeps one realtime multimodal model connected: it hears you continuous
 - **Tools.** `act` runs command lines, `find` resolves a described target from the target app's accessibility tree first and falls back to a grounding model, `check` asks the decision model whether something is done, `say` shows text in the speech bubble, and `task` hands longer multi-step work to the regular planner.
 - **Same safety.** Every action goes through the same gate as the rest of Freefall: confirmation for sends, deletes, payments and credentials, the Dry-run, Background and Drive modes, and Esc twice. Raw coordinates are only accepted near something `find` returned.
 - **Privacy.** Live streams your voice and the whole screen to the Live model while it is on. In Private mode only the app you pick is captured and read: accessibility lookups read that app only and anything outside its windows is masked out of the frames. Password field values are never read in either mode.
-- **Providers.** `live_provider` in `freefall.toml`: `gemini-live:<model>` (default) or `openai-realtime:<model>`. `qwen:<model>` (Qwen Omni realtime) is experimental and untested: the CLI can use it, the app never offers it. `fake:fixture` runs offline for tests.
+- **Providers.** `live_provider` in `freefall.toml`: `gemini-live:<model>` (default), `openai-realtime:<model>` or `qwen:<model>` (Qwen Omni realtime, e.g. `qwen:qwen3.8-omni-flash-realtime`, key in `DASHSCOPE_API_KEY`; see below). In the app: Settings > Models > Live model. `fake:fixture` runs offline for tests.
+
+**Live with Qwen.** Keys work only in their own region. The default address is Singapore; for a mainland China key, and to run the helpers on Qwen or DeepSeek instead of Google and OpenAI, put this in `~/.config/freefall/config.toml`:
+
+```toml
+live_provider = "qwen:qwen3.8-omni-flash-realtime"
+grounder = "openai-compatible:qwen3.8-flash"        # finds targets by sight; "deepseek:deepseek-flash" works too
+decider = "structured:deepseek:deepseek-flash"      # safety check and Live's `check`
+
+[base_urls]
+dashscope = "https://dashscope.aliyuncs.com/api-ws/v1"
+openai-compatible = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+```
+
+Qwen sees the screen only while you are speaking, so it checks results with `check` and hands multi-step work to the planner. DeepSeek has no realtime voice model: it can be the planner, grounder and checker, not the Live model.
 
 Turn it on with **Live** in the app's popover, or headless with `app/build/freefall-client connect --target-app FixtureApp --mode background --live`. The headless client sends no microphone audio: Live sees the screen but does not hear you, so it is for tests and benchmarks, and its optional overlay never shows Listening. To talk to Live, use the app. `freefall bench live` compares Live mode with the planner loop on `FixtureApp`. It reports the runs, success rate, and median and p95 latencies. For the first action it also splits the time into capture to model response, model response to input posted, and posted to result back. Add `--clients headless,overlay` to run the same requests with the companion overlay the app shows. Every run, failures included, goes to `results.json`.
 
